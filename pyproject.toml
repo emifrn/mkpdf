@@ -1,6 +1,6 @@
 [project]
 name = "mkpdf"
-version = "1.0.0"
+version = "1.1.0"
 description = "Concatenate PDFs into a single file based on folder structure, with automatic outlines and optional image conversion"
 authors = [
   { name = "Emiliano Faraoni" }

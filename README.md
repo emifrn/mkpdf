@@ -1,4 +1,4 @@
-# mkpdf ![version](https://img.shields.io/badge/version-1.0.0-blue)
+# mkpdf ![version](https://img.shields.io/badge/version-1.1.0-blue)
 
 **mkpdf** is a command-line tool to merge PDFs and images into a single PDF  
 file, automatically generating a structured outline (bookmarks) based on  

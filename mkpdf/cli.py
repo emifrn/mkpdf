@@ -24,11 +24,48 @@ from merger import merge, clear_temp_files, add_metadata
 from rich.console import Console
 
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Merge folders of PDFs and images into a single structured PDF.")
+    epilog = """
+DOT-FILE CONTROLS:
+  Place these special files inside folders to customize behavior:
+
+  .title              Custom name for this folder in the PDF outline (plain text)
+  .order              List filenames/folders in custom order (one per line)
+  .label              Override labels for files (format: filename.pdf = Custom Label)
+  .ignore             Skip this folder/file entirely (just create empty file)
+  .dpi                Override DPI for images in this folder (e.g., 300)
+
+EXAMPLES:
+  # Basic merge of a folder
+  mkpdf my_documents/ -o output.pdf
+
+  # Merge only 2023 folders, exclude 'temp' folders
+  mkpdf records/ -i '2023' -x 'temp' -o archive.pdf
+
+  # High quality image conversion with A4 pages
+  mkpdf scans/ --page a4 -q high -o scans.pdf
+
+  # Pretty labels and metadata
+  mkpdf notes/ -p -t "Study Notes" -a "Your Name" -o notes.pdf
+
+  # Preview what would be merged without creating output
+  mkpdf reports/ --dry-run
+
+WORKFLOW TIPS:
+  - Use .order files to control exact ordering of chapters/sections
+  - Use .label files to give friendly names to scanned files
+  - Use -p flag to auto-capitalize and clean up filenames
+  - Combine -i and -x for powerful filtering (uses regex)
+  - Quality presets: low=150dpi, medium=300dpi, high=600dpi
+"""
+    parser = argparse.ArgumentParser(
+        description="Merge folders of PDFs and images into a single structured PDF.",
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("root", nargs="?", type=Path, help="Root folder to process")
     parser.add_argument("-o", "--output", metavar="FILE", type=Path, default="output.pdf", help="Output PDF file, default: output.pdf")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be merged without creating output")
