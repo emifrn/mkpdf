@@ -19,8 +19,8 @@ Examples:
 import sys
 import argparse
 from pathlib import Path
-from walker import select_paths, build_tree_description
-from merger import merge, clear_temp_files, add_metadata
+from .walker import select_paths, build_tree_description
+from .merger import merge, clear_temp_files, add_metadata
 from rich.console import Console
 
 
@@ -67,14 +67,14 @@ WORKFLOW TIPS:
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("root", nargs="?", type=Path, help="Root folder to process")
-    parser.add_argument("-o", "--output", metavar="FILE", type=Path, default="output.pdf", help="Output PDF file, default: output.pdf")
+    parser.add_argument("-o", metavar="FILE", type=Path, default="output.pdf", help="Output PDF file, default: output.pdf")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be merged without creating output")
     parser.add_argument("--log", metavar="FILE", type=Path, help="Save output messages to this log file")    
     parser.add_argument("--version", action="store_true", help="Show version and exit")
 
     filter_group = parser.add_argument_group("Input folder and files filter options")
-    filter_group.add_argument("-i", "--include", metavar="REXP", action="append", help="Include paths matching a regular expression (can repeat)")
-    filter_group.add_argument("-x", "--exclude", metavar="REXP", action="append", help="Exclude paths matching a regular expression (can repeat)")
+    filter_group.add_argument("-i", metavar="REXP", action="append", help="Include paths matching a regular expression (can repeat)")
+    filter_group.add_argument("-x", metavar="REXP", action="append", help="Exclude paths matching a regular expression (can repeat)")
 
     format_group = parser.add_argument_group("PDF page and outline format options")
     format_group.add_argument("-p", action="store_true", default=False, help="Replace underscores and capitalize labels")
@@ -106,12 +106,12 @@ WORKFLOW TIPS:
 
     if args.dry_run:
         console.print("[cyan][i] Dry run mode. The following files/folders would be processed:[/]")
-        files = select_paths(args.root, includes=args.include, excludes=args.exclude)
+        files = select_paths(args.root, includes=args.i, excludes=args.x)
         for f in files:
             console.print(f"[dim]  - {f}[/]")
         return
 
-    tree = build_tree_description(select_paths(args.root, includes=args.include, excludes=args.exclude))
+    tree = build_tree_description(select_paths(args.root, includes=args.i, excludes=args.x))
 
     dpi = args.dpi or {"low": 150, "medium": 300, "high": 600}.get(args.q, 150)
     merger, tempfiles = merge(tree, console=console, pretty_labels=args.p, page_size=args.page, dpi=dpi)
@@ -122,7 +122,7 @@ WORKFLOW TIPS:
                  keywords=args.keywords,
                  creator=f"mkpdf {VERSION}")
 
-    output_path = args.output
+    output_path = args.o
     if output_path.suffix.lower() != ".pdf":
         output_path = output_path.with_suffix(".pdf")
 
