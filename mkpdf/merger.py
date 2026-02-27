@@ -9,7 +9,6 @@ Responsibilities:
   - Clean up temporary image-to-PDF conversions after merge
 """
 
-import sys
 import tempfile
 from PIL import Image
 from typing import Any
@@ -25,9 +24,6 @@ def merge(tree: list[dict[str, Any]],
           page_size: str = None,
           dpi: int = 150) -> tuple[PdfWriter, list[Path]]:
 
-    _update_files_page_count(tree, dpi, console)
-    _assign_folder_page_indices(tree)
-
     writer = PdfWriter()
     tempfiles: list[Path] = []
     parents: dict[Path, Any] = {}
@@ -36,19 +32,16 @@ def merge(tree: list[dict[str, Any]],
     page_index = 0
 
     for item in track(tree, description="Merging PDFs"):
-        num_pages = 0
-
-        tmp = _insert_into_pdf(writer, item, page_size, dpi, console)
+        tmp, num_pages = _insert_into_pdf(writer, item, page_size, dpi, console)
         if tmp is not None:
             tempfiles.append(tmp)
 
-        num_pages = item.get("pages", 0)
+        item["pages"] = num_pages
         item["page"] = page_index
         page_index += num_pages
 
-        if item["type"] == "img":
-            if folders[item["path"].parent].get("only_images"):
-                continue
+        if item["type"] == "img" and folders[item["path"].parent].get("only_images"):
+            continue
 
         outline = _add_outline(writer, item, parents.get(item["path"].parent), pretty_labels, console)
         if item["type"] == "folder":
@@ -69,43 +62,19 @@ def clear_temp_files(tempfiles: list[Path], console: Console):
         try:
             tmp.unlink()
         except Exception as e:
-            console.print(f"[yellow][!] Warning: could not delete temp file {tmp}: {e}[/]", file=sys.stderr)
+            console.print(f"[yellow][!] Warning: could not delete temp file {tmp}: {e}[/]")
 
 
-def _update_files_page_count(tree: list[dict[str, Any]], dpi: int, console: Console) -> None:
-    for item in tree:
-        if item["type"] not in {"pdf", "img"}:
-            continue
-
-        try:
-            if item["type"] == "pdf":
-                reader = PdfReader(item["path"])
-                item["pages"] = len(reader.pages)
-            elif item["type"] == "img":
-                item["pages"] = 1
-
-        except Exception as e:
-            console.print(f"[yellow][!] Skipping unreadable file {item['path']}: {e}[/]", file=sys.stderr)
-            item["pages"] = 0
-
-
-def _assign_folder_page_indices(tree: list[dict[str, Any]]) -> None:
-    last_valid_page = 0
-    for item in reversed(tree):
-        if "page" in item and item.get("pages", 0) > 0:
-            last_valid_page = item["page"]
-        elif item["type"] == "folder":
-            item["page"] = last_valid_page
-
-
-def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: int, console: Console) -> Path | None:
+def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: int, console: Console) -> tuple[Path | None, int]:
     if item["type"] == "pdf":
         try:
             reader = PdfReader(item["path"])
             for page_obj in reader.pages:
                 writer.add_page(page_obj)
+            return None, len(reader.pages)
         except Exception as e:
-            console.print(f"[red][!] Failed to add PDF {item['path']}: {e}[/]", file=sys.stderr)
+            console.print(f"[red][!] Failed to add PDF {item['path']}: {e}[/]")
+            return None, 0
 
     elif item["type"] == "img":
         try:
@@ -113,9 +82,12 @@ def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: in
             reader = PdfReader(str(tmp))
             for page_obj in reader.pages:
                 writer.add_page(page_obj)
-            return tmp
+            return tmp, len(reader.pages)
         except Exception as e:
-            console.print(f"[red][!] Failed to convert image {item['path']} to PDF: {e}[/]", file=sys.stderr)
+            console.print(f"[red][!] Failed to convert image {item['path']} to PDF: {e}[/]")
+            return None, 0
+
+    return None, 0
 
 
 def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_labels: bool, console: Console) -> Any:
@@ -135,7 +107,7 @@ def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_la
             page_number=item["page"],
             parent=parent)
     except Exception as e:
-        console.print(f"[yellow][!] Failed to add outline for {item['path']}: {e}[/]", file=sys.stderr)
+        console.print(f"[yellow][!] Failed to add outline for {item['path']}: {e}[/]")
         return None
 
 
@@ -145,7 +117,7 @@ def _convert_img_to_pdf(file: str, page: str, dpi: int) -> Path:
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
         tmp.close()
 
-        if page is not None and page != "none":  # ← Add this check
+        if page is not None and page != "none":
             canvas = _resize_and_center(rgb, _get_canvas_size(page, dpi))
             canvas.save(tmp.name, format="PDF", dpi=(dpi, dpi))
         else:
@@ -173,6 +145,7 @@ def _get_canvas_size(page: str, dpi: int) -> tuple[int, int] | None:
         return int(8.27 * dpi), int(11.69 * dpi)
     else:
         return None
+
 
 def _prettify_label(label: str) -> str:
     return label.replace("_", " ").strip().capitalize()

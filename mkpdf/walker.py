@@ -7,21 +7,25 @@ import re
 from re import Pattern
 from typing import Any
 from pathlib import Path
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 
 
-def select_paths(root: Path, 
-           includes: Sequence[Pattern] | None = None, 
-           excludes: Sequence[Pattern] | None = None) -> Iterator[Path]:
+def select_paths(root: Path,
+           includes: Sequence[Pattern] | None = None,
+           excludes: Sequence[Pattern] | None = None) -> tuple[list[Path], list[Path]]:
 
     selection = []
+    skipped = []
     root = Path(root).resolve()
 
-    def walk(current_path, rel_parts=[]):
+    def walk(current_path, rel_parts=None):
+        if rel_parts is None:
+            rel_parts = []
+
         if _should_ignore(current_path):
             return
 
-        rel_path = Path(*rel_parts)
+        rel_path = Path(*rel_parts) if rel_parts else Path('.')
         if not _match_filters(rel_path, includes, excludes):
             return
 
@@ -36,10 +40,12 @@ def select_paths(root: Path,
         selection.append(current_path)
 
         for child in children:
-            if not _is_valid(child):
+            if child.name.startswith("."):
                 continue
 
-            if child.name.startswith(".") or child.name in (".order", ".label", ".title", ".dpi"):
+            if not _is_valid(child):
+                if child.is_file() and _match_filters(rel_path / child.name, includes, excludes):
+                    skipped.append(child)
                 continue
 
             if child.is_dir():
@@ -49,10 +55,10 @@ def select_paths(root: Path,
 
     walk(root)
 
-    return selection
+    return selection, skipped
 
 
-def build_tree_description(files: Iterator[Path]) -> list[dict[str, Any]]:
+def build_tree_description(files: list[Path]) -> list[dict[str, Any]]:
     folders = {}
     for path in files:
         if path.is_dir():
@@ -89,17 +95,11 @@ def _load_dotfile_lines(path: Path) -> list[str]:
 
 
 def _is_img(path: Path) -> bool:
-    if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".gif"}:
-        return True
-    else:
-        return False
+    return path.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".gif"}
 
 
 def _is_pdf(path: Path) -> bool:
-    if path.suffix.lower() == ".pdf":
-        return True
-    else:
-        return False
+    return path.suffix.lower() == ".pdf"
 
 
 def _is_valid(path: Path) -> bool:
@@ -107,8 +107,8 @@ def _is_valid(path: Path) -> bool:
 
 
 def _describe_folder(path: Path) -> dict[str, Any]:
-    desc = { "type": "folder", 
-             "path": path, 
+    desc = { "type": "folder",
+             "path": path,
              "title": _resolve_title(path),
              "labels": _resolve_labels(path) }
 

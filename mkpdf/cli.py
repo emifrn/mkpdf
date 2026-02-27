@@ -16,7 +16,6 @@ Examples:
 
 """
 
-import sys
 import argparse
 from pathlib import Path
 from .walker import select_paths, build_tree_description
@@ -25,6 +24,8 @@ from rich.console import Console
 
 
 VERSION = "1.1.0"
+
+QUALITY_DPI = {"low": 150, "medium": 300, "high": 600}
 
 
 def main():
@@ -69,7 +70,7 @@ WORKFLOW TIPS:
     parser.add_argument("root", nargs="?", type=Path, help="Root folder to process")
     parser.add_argument("-o", metavar="FILE", type=Path, default="output.pdf", help="Output PDF file, default: output.pdf")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be merged without creating output")
-    parser.add_argument("--log", metavar="FILE", type=Path, help="Save output messages to this log file")    
+    parser.add_argument("--log", metavar="FILE", type=Path, help="Save output messages to this log file")
     parser.add_argument("--version", action="store_true", help="Show version and exit")
 
     filter_group = parser.add_argument_group("Input folder and files filter options")
@@ -90,47 +91,58 @@ WORKFLOW TIPS:
 
     args = parser.parse_args()
 
+    log_file = None
     if args.log:
         log_file = open(args.log, "w", encoding="utf-8")
         console = Console(file=log_file, force_terminal=False)
     else:
         console = Console()
 
-    if args.version:
-        console.print(f"[dim]mkpdf v{VERSION}[/]")
-        return
+    try:
+        if args.version:
+            console.print(f"[dim]mkpdf v{VERSION}[/]")
+            return
 
-    if args.root is None:
-        parser.error("the following arguments are required: root")
-        return
+        if args.root is None:
+            parser.error("the following arguments are required: root")
+            return
 
-    if args.dry_run:
-        console.print("[cyan][i] Dry run mode. The following files/folders would be processed:[/]")
-        files = select_paths(args.root, includes=args.i, excludes=args.x)
-        for f in files:
-            console.print(f"[dim]  - {f}[/]")
-        return
+        if args.dry_run:
+            console.print("[cyan][i] Dry run mode. The following files/folders would be processed:[/]")
+            files, skipped = select_paths(args.root, includes=args.i, excludes=args.x)
+            for f in files:
+                console.print(f"[dim]  - {f}[/]")
+            for f in skipped:
+                console.print(f"[yellow][!] Skipping unsupported file: {f} (convert to PDF first)[/]")
+            return
 
-    tree = build_tree_description(select_paths(args.root, includes=args.i, excludes=args.x))
+        files, skipped = select_paths(args.root, includes=args.i, excludes=args.x)
+        for f in skipped:
+            console.print(f"[yellow][!] Skipping unsupported file: {f} (convert to PDF first)[/]")
+        tree = build_tree_description(files)
 
-    dpi = args.dpi or {"low": 150, "medium": 300, "high": 600}.get(args.q, 150)
-    merger, tempfiles = merge(tree, console=console, pretty_labels=args.p, page_size=args.page, dpi=dpi)
-    add_metadata(merger, 
-                 title=args.title or args.root.name, 
-                 author=args.author, 
-                 subject=args.subject, 
-                 keywords=args.keywords,
-                 creator=f"mkpdf {VERSION}")
+        dpi = args.dpi or QUALITY_DPI.get(args.q, 150)
+        merger, tempfiles = merge(tree, console=console, pretty_labels=args.p, page_size=args.page, dpi=dpi)
+        add_metadata(merger,
+                     title=args.title or args.root.name,
+                     author=args.author,
+                     subject=args.subject,
+                     keywords=args.keywords,
+                     creator=f"mkpdf {VERSION}")
 
-    output_path = args.o
-    if output_path.suffix.lower() != ".pdf":
-        output_path = output_path.with_suffix(".pdf")
+        output_path = args.o
+        if output_path.suffix.lower() != ".pdf":
+            output_path = output_path.with_suffix(".pdf")
 
-    with open(output_path, "wb") as f:
-        merger.write(f)
+        with open(output_path, "wb") as f:
+            merger.write(f)
 
-    clear_temp_files(tempfiles, console=console)
-    console.print(f"[green][✓] PDF successfully written to: {output_path}[/]")
+        clear_temp_files(tempfiles, console=console)
+        console.print(f"[green][✓] PDF successfully written to: {output_path}[/]")
+
+    finally:
+        if log_file:
+            log_file.close()
 
 
 if __name__ == "__main__":
