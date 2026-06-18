@@ -97,9 +97,18 @@ def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_la
     if item["type"] != "folder" and item.get("pages", 0) == 0:
         return None
 
-    label = item.get("label", item["path"].stem)
-    if pretty_labels and "label" not in item:
-        label = _prettify_label(label)
+    if item["type"] == "folder":
+        # Honor a folder's .title (resolved into item["title"]); fall back to the
+        # folder name, prettified only when -p is set and no explicit .title exists.
+        title, name = item.get("title"), item["path"].name
+        if title and title != name:
+            label = title
+        else:
+            label = _prettify_label(name) if pretty_labels else name
+    else:
+        label = item.get("label", item["path"].stem)
+        if pretty_labels and "label" not in item:
+            label = _prettify_label(label)
 
     try:
         return writer.add_outline_item(
