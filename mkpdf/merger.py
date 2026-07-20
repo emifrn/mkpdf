@@ -9,8 +9,9 @@ Responsibilities:
   - Clean up temporary image-to-PDF conversions after merge
 """
 
+import math
 import tempfile
-from PIL import Image
+from PIL import Image, ImageOps, ImageSequence
 from typing import Any
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
@@ -18,11 +19,14 @@ from rich.progress import track
 from rich.console import Console
 
 
+MIN_DPI = 150
+
+
 def merge(tree: list[dict[str, Any]],
           console: Console,
           pretty_labels: bool = False,
-          page_size: str = None,
-          dpi: int = 150) -> tuple[PdfWriter, list[Path]]:
+          page_size: str | None = None,
+          dpi: int | None = None) -> tuple[PdfWriter, list[Path], int]:
 
     writer = PdfWriter()
     tempfiles: list[Path] = []
@@ -30,11 +34,15 @@ def merge(tree: list[dict[str, Any]],
     folders = {x["path"]: x for x in tree if x["type"] == "folder"}
 
     page_index = 0
+    failures = 0
 
     for item in track(tree, description="Merging PDFs"):
-        tmp, num_pages = _insert_into_pdf(writer, item, page_size, dpi, console)
+        item_dpi = _resolve_item_dpi(item, folders, dpi)
+        tmp, num_pages, ok = _insert_into_pdf(writer, item, page_size, item_dpi, console)
         if tmp is not None:
             tempfiles.append(tmp)
+        if not ok:
+            failures += 1
 
         item["pages"] = num_pages
         item["page"] = page_index
@@ -47,7 +55,7 @@ def merge(tree: list[dict[str, Any]],
         if item["type"] == "folder":
             parents[item["path"]] = outline
 
-    return writer, tempfiles
+    return writer, tempfiles, failures
 
 
 def add_metadata(writer, title, author, subject, keywords, creator):
@@ -65,16 +73,23 @@ def clear_temp_files(tempfiles: list[Path], console: Console):
             console.print(f"[yellow][!] Warning: could not delete temp file {tmp}: {e}[/]")
 
 
-def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: int, console: Console) -> tuple[Path | None, int]:
+def _resolve_item_dpi(item: dict[str, Any], folders: dict[Path, Any], dpi: int | None) -> int | None:
+    """Per-folder .dpi override; falls back to the global setting."""
+    if item["type"] != "img":
+        return dpi
+    return folders[item["path"].parent].get("dpi") or dpi
+
+
+def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: int | None, console: Console) -> tuple[Path | None, int, bool]:
     if item["type"] == "pdf":
         try:
             reader = PdfReader(item["path"])
             for page_obj in reader.pages:
                 writer.add_page(page_obj)
-            return None, len(reader.pages)
+            return None, len(reader.pages), True
         except Exception as e:
             console.print(f"[red][!] Failed to add PDF {item['path']}: {e}[/]")
-            return None, 0
+            return None, 0, False
 
     elif item["type"] == "img":
         try:
@@ -82,12 +97,12 @@ def _insert_into_pdf(writer: PdfWriter, item: dict[str, Any], page: str, dpi: in
             reader = PdfReader(str(tmp))
             for page_obj in reader.pages:
                 writer.add_page(page_obj)
-            return tmp, len(reader.pages)
+            return tmp, len(reader.pages), True
         except Exception as e:
             console.print(f"[red][!] Failed to convert image {item['path']} to PDF: {e}[/]")
-            return None, 0
+            return None, 0, False
 
-    return None, 0
+    return None, 0, True
 
 
 def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_labels: bool, console: Console) -> Any:
@@ -120,19 +135,55 @@ def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_la
         return None
 
 
-def _convert_img_to_pdf(file: str, page: str, dpi: int) -> Path:
+def _convert_img_to_pdf(file: str, page: str, dpi: int | None) -> Path:
     with Image.open(file) as img:
-        rgb = img.convert("RGB")
+        # Multi-frame formats (e.g. multi-page TIFF) become one PDF page each.
+        pages = []
+        for frame in ImageSequence.Iterator(img):
+            frame = ImageOps.exif_transpose(frame)
+            rgb = _flatten_to_white(frame)
+
+            # No explicit DPI: fit the page canvas to the image so the source
+            # is never downsampled (MIN_DPI floor for small images).
+            use_dpi = dpi or _fit_dpi(rgb.size, page)
+            if page is not None and page != "none":
+                rgb = _resize_and_center(rgb, _get_canvas_size(page, use_dpi))
+            pages.append((rgb, use_dpi))
+
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
         tmp.close()
 
-        if page is not None and page != "none":
-            canvas = _resize_and_center(rgb, _get_canvas_size(page, dpi))
-            canvas.save(tmp.name, format="PDF", dpi=(dpi, dpi))
+        first, first_dpi = pages[0]
+        if len(pages) > 1:
+            first.save(tmp.name, format="PDF", dpi=(first_dpi, first_dpi),
+                       save_all=True, append_images=[p for p, _ in pages[1:]])
         else:
-            rgb.save(tmp.name, format="PDF", dpi=(dpi, dpi))
+            first.save(tmp.name, format="PDF", dpi=(first_dpi, first_dpi))
 
         return Path(tmp.name)
+
+
+def _flatten_to_white(image: Image.Image) -> Image.Image:
+    """Composite transparency onto white; a bare convert("RGB") drops the
+    alpha channel and turns transparent areas black."""
+    has_alpha = image.mode in ("RGBA", "LA") or \
+                (image.mode == "P" and "transparency" in image.info)
+    if has_alpha:
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, "white")
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+
+    return image.convert("RGB")
+
+
+def _fit_dpi(size: tuple[int, int], page: str | None) -> int:
+    inches = _page_inches(page)
+    if inches is None:
+        return MIN_DPI
+
+    needed = max(size[0] / inches[0], size[1] / inches[1])
+    return max(MIN_DPI, math.ceil(needed))
 
 
 def _resize_and_center(image: Image.Image, target_size: tuple[int, int]) -> Image.Image:
@@ -147,13 +198,21 @@ def _resize_and_center(image: Image.Image, target_size: tuple[int, int]) -> Imag
     return canvas
 
 
-def _get_canvas_size(page: str, dpi: int) -> tuple[int, int] | None:
+def _page_inches(page: str | None) -> tuple[float, float] | None:
     if page == "letter":
-        return int(8.5 * dpi), int(11 * dpi)
+        return 8.5, 11
     elif page == "a4":
-        return int(8.27 * dpi), int(11.69 * dpi)
+        return 8.27, 11.69
     else:
         return None
+
+
+def _get_canvas_size(page: str, dpi: int) -> tuple[int, int] | None:
+    inches = _page_inches(page)
+    if inches is None:
+        return None
+
+    return int(inches[0] * dpi), int(inches[1] * dpi)
 
 
 def _prettify_label(label: str) -> str:
