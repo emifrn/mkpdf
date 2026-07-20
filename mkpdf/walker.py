@@ -11,12 +11,14 @@ from collections.abc import Sequence
 
 
 def select_paths(root: Path,
-           includes: Sequence[Pattern] | None = None,
-           excludes: Sequence[Pattern] | None = None) -> tuple[list[Path], list[Path]]:
+           includes: Sequence[str] | None = None,
+           excludes: Sequence[str] | None = None,
+           output: Path | None = None) -> tuple[list[Path], list[Path]]:
 
     selection = []
     skipped = []
     root = Path(root).resolve()
+    output = output.resolve() if output is not None else None
 
     def walk(current_path, rel_parts=None):
         if rel_parts is None:
@@ -25,8 +27,11 @@ def select_paths(root: Path,
         if _should_ignore(current_path):
             return
 
+        # Excludes prune folders early; includes are matched against files
+        # only, so a folder is still walked when its own path does not match
+        # (its files decide). The root itself is never filtered.
         rel_path = Path(*rel_parts) if rel_parts else Path('.')
-        if not _match_filters(rel_path, includes, excludes):
+        if rel_parts and not _match_filters(rel_path, None, excludes):
             return
 
         order_file = current_path / ".order"
@@ -35,12 +40,20 @@ def select_paths(root: Path,
         if order_file.exists():
             preferred = _load_dotfile_lines(order_file)
             preferred_map = {name: i for i, name in enumerate(preferred)}
-            children.sort(key=lambda p: preferred_map.get(p.name, len(preferred_map) + hash(p.name.lower())))
+            # Listed names first, in .order sequence; unlisted names after,
+            # alphabetically. (Deterministic — no hash(), which is randomized
+            # per process and may be negative.)
+            children.sort(key=lambda p: (0, preferred_map[p.name], "") if p.name in preferred_map
+                                        else (1, 0, p.name.lower()))
 
         selection.append(current_path)
 
         for child in children:
             if child.name.startswith("."):
+                continue
+
+            # Never merge the output of a previous run into this one.
+            if output is not None and child.is_file() and child.resolve() == output:
                 continue
 
             if not _is_valid(child):
@@ -55,7 +68,15 @@ def select_paths(root: Path,
 
     walk(root)
 
-    return selection, skipped
+    return _prune_empty_folders(selection), skipped
+
+
+def _prune_empty_folders(selection: list[Path]) -> list[Path]:
+    """Drop folders with no selected file anywhere beneath them, so include
+    filters do not leave a skeleton of empty outline entries."""
+    files = [p for p in selection if not p.is_dir()]
+    return [p for p in selection
+            if not p.is_dir() or any(f.is_relative_to(p) for f in files)]
 
 
 def build_tree_description(files: list[Path]) -> list[dict[str, Any]]:
@@ -112,6 +133,9 @@ def _describe_folder(path: Path) -> dict[str, Any]:
              "title": _resolve_title(path),
              "labels": _resolve_labels(path) }
 
+    if (dpi := _resolve_dpi(path)) is not None:
+        desc["dpi"] = dpi
+
     children = list(path.iterdir())
     has_pdf = any(_is_pdf(child) for child in children if child.is_file())
     has_img = any(_is_img(child) for child in children if child.is_file())
@@ -147,6 +171,17 @@ def _resolve_title(path: Path) -> str:
             pass
 
     return path.name
+
+
+def _resolve_dpi(folder: Path) -> int | None:
+    dot_dpi = folder / ".dpi"
+    if dot_dpi.exists():
+        try:
+            return int(dot_dpi.read_text(encoding="utf-8").strip())
+        except Exception:
+            pass
+
+    return None
 
 
 def _resolve_labels(folder: Path) -> dict[str, str]:
