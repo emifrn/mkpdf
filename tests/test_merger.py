@@ -113,6 +113,61 @@ def test_opaque_image_unchanged():
     assert _flatten_to_white(rgb).getpixel((0, 0)) == (10, 20, 30)
 
 
+# --- fix 11: outline destinations are real page references -----------------------
+
+def test_outline_destinations_resolve(tmp_path):
+    for folder, count in (("a-first", 2), ("b-second", 3)):
+        (tmp_path / folder).mkdir()
+        for i in range(count):
+            Image.new("RGB", (50, 50), "white").save(tmp_path / folder / f"p{i}.png")
+
+    files, _ = select_paths(tmp_path)
+    tree = build_tree_description(files)
+    writer, tempfiles, _ = merge(tree, console=console(), page_size="none")
+
+    out = tmp_path / "out.pdf"
+    try:
+        with open(out, "wb") as f:
+            writer.write(f)
+    finally:
+        clear_temp_files(tempfiles, console=console())
+
+    reader = PdfReader(out)
+    flat = []
+
+    def walk(items):
+        for it in items:
+            walk(it) if isinstance(it, list) else flat.append(it)
+
+    walk(reader.outline)
+
+    titles = [it.title for it in flat]
+    assert titles == [tmp_path.name, "a-first", "b-second"]
+
+    # A bare page number would make this return None.
+    pages = [reader.get_destination_page_number(it) for it in flat]
+    assert pages == [0, 0, 2]
+
+    from pypdf.generic import IndirectObject
+    for it in flat:
+        assert isinstance(it.dest_array[0], IndirectObject)
+
+
+def test_outline_skipped_when_subtree_produced_no_pages(tmp_path):
+    (tmp_path / "broken").mkdir()
+    (tmp_path / "broken" / "bad.jpg").write_text("not an image")
+
+    files, _ = select_paths(tmp_path)
+    tree = build_tree_description(files)
+    writer, tempfiles, failures = merge(tree, console=console(), page_size="none")
+
+    try:
+        assert failures == 1
+        assert len(writer.pages) == 0
+    finally:
+        clear_temp_files(tempfiles, console=console())
+
+
 # --- fix 9: merge reports failures ----------------------------------------------
 
 def test_merge_counts_corrupt_files(tmp_path):

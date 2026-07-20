@@ -48,6 +48,11 @@ def merge(tree: list[dict[str, Any]],
         item["page"] = page_index
         page_index += num_pages
 
+    # Outlines are added only once every page exists. A folder contributes no
+    # pages of its own, so its target page is always inserted later; adding its
+    # bookmark inline made pypdf fall back to a bare page number, which is only
+    # valid for remote destinations and leaves same-document links unresolvable.
+    for item in tree:
         if item["type"] == "img" and folders[item["path"].parent].get("only_images"):
             continue
 
@@ -112,6 +117,11 @@ def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_la
     if item["type"] != "folder" and item.get("pages", 0) == 0:
         return None
 
+    # Nothing landed in the document for this item (e.g. every file under a
+    # folder failed to convert), so there is no page to point at.
+    if item["page"] >= len(writer.pages):
+        return None
+
     if item["type"] == "folder":
         # Honor a folder's .title (resolved into item["title"]); fall back to the
         # folder name, prettified only when -p is set and no explicit .title exists.
@@ -126,9 +136,11 @@ def _add_outline(writer: PdfWriter, item: dict[str, Any], parent: Any, pretty_la
             label = _prettify_label(label)
 
     try:
+        # Pass the page itself, not its index, so the destination is always an
+        # indirect page reference.
         return writer.add_outline_item(
             title=label,
-            page_number=item["page"],
+            page_number=writer.pages[item["page"]],
             parent=parent)
     except Exception as e:
         console.print(f"[yellow][!] Failed to add outline for {item['path']}: {e}[/]")
