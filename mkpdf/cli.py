@@ -24,7 +24,7 @@ from .merger import merge, clear_temp_files, add_metadata
 from rich.console import Console
 
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 QUALITY_DPI = {"low": 150, "medium": 300, "high": 600}
 
